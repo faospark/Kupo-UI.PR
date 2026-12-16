@@ -5,6 +5,7 @@ using KupoUI.PR.Textures;
 using Last.Battle;
 using Last.UI.Touch;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
 namespace KupoUI.PR.Patches;
@@ -27,6 +28,21 @@ internal static class CustomTexturePatch
     internal static void RemoveFromCaches(int spriteInstanceId)
     {
         SpriteTextureProcessedIds.Remove(spriteInstanceId);
+    }
+
+    [HarmonyPatch(typeof(SceneManager), "Internal_SceneLoaded")]
+    [HarmonyPostfix]
+    private static void SceneLoadedCleanupPostfix()
+    {
+        int prunedPointers = AssetAddressTracker.PruneDeadEntries();
+        var (prunedTextures, prunedSprites) = TextureResolver.PruneDeadCaches();
+        SpriteTextureProcessedIds.Clear();
+
+        if (KupoUIPRPlugin.IsTextureLoggerEnabled && (prunedPointers > 0 || prunedTextures > 0 || prunedSprites > 0))
+        {
+            KupoUIPRPlugin.PluginLog.LogDebug(
+                $"[CacheCleanup] Scene loaded: pruned pointers={prunedPointers}, textures={prunedTextures}, sprites={prunedSprites}");
+        }
     }
 
     [HarmonyPatch(typeof(Sprite), nameof(Sprite.texture), MethodType.Getter)]

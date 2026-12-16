@@ -175,6 +175,11 @@ internal static class TextureResolver
             return false;
         }
 
+        if (originalTexture.name != null && originalTexture.name.EndsWith("_Custom", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
         var textureId = originalTexture.GetInstanceID();
         if (InPlaceProcessedTextureIds.Contains(textureId))
         {
@@ -1492,6 +1497,63 @@ internal static class TextureResolver
         }
 
         return pathKey;
+    }
+
+    /// <summary>
+    /// Prunes destroyed UnityEngine.Object entries from TextureCache/SpriteCache and resets
+    /// per-scene instance-ID miss-caches so long play sessions do not accumulate stale IDs.
+    /// </summary>
+    internal static (int prunedTextures, int prunedSprites) PruneDeadCaches()
+    {
+        int prunedTextures = 0;
+        if (TextureCache.Count > 0)
+        {
+            List<string> deadTexKeys = null;
+            foreach (var kvp in TextureCache)
+            {
+                if (kvp.Value == null)
+                {
+                    deadTexKeys ??= new List<string>();
+                    deadTexKeys.Add(kvp.Key);
+                }
+            }
+
+            if (deadTexKeys != null)
+            {
+                for (int i = 0; i < deadTexKeys.Count; i++)
+                {
+                    TextureCache.Remove(deadTexKeys[i]);
+                }
+                prunedTextures = deadTexKeys.Count;
+            }
+        }
+
+        int prunedSprites = 0;
+        if (SpriteCache.Count > 0)
+        {
+            List<int> deadSpriteKeys = null;
+            foreach (var kvp in SpriteCache)
+            {
+                if (kvp.Value == null)
+                {
+                    deadSpriteKeys ??= new List<int>();
+                    deadSpriteKeys.Add(kvp.Key);
+                }
+            }
+
+            if (deadSpriteKeys != null)
+            {
+                for (int i = 0; i < deadSpriteKeys.Count; i++)
+                {
+                    SpriteCache.Remove(deadSpriteKeys[i]);
+                }
+                prunedSprites = deadSpriteKeys.Count;
+            }
+        }
+
+        SkippedTextureIds.Clear();
+        SkippedSpriteIds.Clear();
+        return (prunedTextures, prunedSprites);
     }
 
     /// <summary>

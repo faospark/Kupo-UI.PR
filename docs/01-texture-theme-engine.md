@@ -112,7 +112,7 @@ If a texture/sprite is referenced inside a `.prefab` addressable, the mod tracks
    - Replacement file: `<GameRoot>/Modules/00-Mods/GameAssets/Serial/Res/UI/SomePrefab/window_frame.png`
 
 > [!NOTE]
-> **Multi-Layer, Animated & Shader Battle Backgrounds (FF4–FF6):** In addition to standard `SpriteRenderer` backgrounds, KupoUI.PR inspects all renderer `Material` shader texture slots (including secondary animation/gradient textures like `BG_FF5_*_Animtex` and `gradationmap1`/`gradationmap2`), sprite/texture arrays on background components (such as `BackgroundSpriteSwitcher`), and runtime `BattleBackgroundController` material/multi-sprite overlay textures. Original texture wrap modes (`Repeat`, `Mirror`, etc.) are automatically preserved on battle backgrounds unless explicitly overridden in sidecar `.json` metadata.
+> **Multi-Layer, Animated, Shader & VFX Battle Prefabs (FF1–FF6):** In addition to standard `SpriteRenderer` backgrounds, KupoUI.PR inspects all renderer `Material` shader texture slots (including secondary animation/gradient textures like `BG_FF5_*_Animtex` and `gradationmap1`/`gradationmap2`), sprite/texture arrays on background and `Battle/Effect` components (such as `BackgroundSpriteSwitcher` and spell/summon/particle prefabs), and runtime `BattleBackgroundController` material/multi-sprite overlay textures. Original texture wrap modes (`Repeat`, `Mirror`, etc.) are automatically preserved on battle prefabs unless explicitly overridden in sidecar `.json` metadata.
 
 ## Sidecar Metadata (.json)
 

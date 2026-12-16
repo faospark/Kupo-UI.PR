@@ -21,7 +21,7 @@ public sealed class KupoUIPRPlugin : BasePlugin
 {
     public const string PluginGuid = "faospark.kupoui.pr";
     public const string PluginName = "KupoUI.PR";
-    public const string PluginVersion = "1.0.0";
+    public const string PluginVersion = "2026.2.0";
     private const string TextureRootFolder = "Modules";
     internal static string ModulesRootPath { get; private set; }
 

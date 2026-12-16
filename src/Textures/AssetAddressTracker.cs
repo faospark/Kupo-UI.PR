@@ -18,10 +18,11 @@ namespace KupoUI.PR.Textures;
 [HarmonyPatch(typeof(ResourceManager), nameof(ResourceManager.IsLoadAssetCompleted))]
 internal static class AssetAddressTracker
 {
-    // Maps IL2CPP native object pointer → addressable asset address
-    // e.g. 0x1234abcd → "Assets/GameAssets/Serial/Res/UI/FF2/Portrait/CharaFace"
-    private static readonly Dictionary<IntPtr, string> AddressByPointer =
-        new Dictionary<IntPtr, string>();
+    // Maps IL2CPP native object pointer → (addressable asset address, UnityEngine.Object liveness handle).
+    // Checking Target == null detects Unity-destroyed assets so recycled native pointers
+    // never inherit a stale asset address from an unloaded scene or Addressable.
+    private static readonly Dictionary<IntPtr, (string Address, UnityEngine.Object Target, bool HasUnityTarget)> AddressByPointer =
+        new Dictionary<IntPtr, (string Address, UnityEngine.Object Target, bool HasUnityTarget)>();
 
     /// <summary>
     /// Attempts to retrieve the addressable asset address for a given IL2CPP native pointer.
@@ -34,7 +35,55 @@ internal static class AssetAddressTracker
             return false;
         }
 
-        return AddressByPointer.TryGetValue(nativePointer, out assetAddress);
+        if (AddressByPointer.TryGetValue(nativePointer, out var entry))
+        {
+            if (entry.HasUnityTarget && entry.Target == null)
+            {
+                AddressByPointer.Remove(nativePointer);
+                assetAddress = null;
+                return false;
+            }
+
+            assetAddress = entry.Address;
+            return true;
+        }
+
+        assetAddress = null;
+        return false;
+    }
+
+    /// <summary>
+    /// Removes entries whose underlying native UnityEngine.Object has been destroyed/unloaded.
+    /// Safe to call on scene transitions without disturbing persistent DontDestroyOnLoad UI assets.
+    /// </summary>
+    internal static int PruneDeadEntries()
+    {
+        if (AddressByPointer.Count == 0)
+        {
+            return 0;
+        }
+
+        List<IntPtr> deadKeys = null;
+        foreach (var kvp in AddressByPointer)
+        {
+            if (kvp.Value.HasUnityTarget && kvp.Value.Target == null)
+            {
+                deadKeys ??= new List<IntPtr>();
+                deadKeys.Add(kvp.Key);
+            }
+        }
+
+        if (deadKeys == null)
+        {
+            return 0;
+        }
+
+        for (int i = 0; i < deadKeys.Count; i++)
+        {
+            AddressByPointer.Remove(deadKeys[i]);
+        }
+
+        return deadKeys.Count;
     }
 
     internal static bool TryGetAddress(Sprite sprite, Texture2D texture, out string assetAddress)
@@ -107,7 +156,8 @@ internal static class AssetAddressTracker
                 return;
             }
 
-            AddressByPointer[asset.Pointer] = addressName;
+            var unityAsset = asset.TryCast<UnityEngine.Object>();
+            AddressByPointer[asset.Pointer] = (addressName, unityAsset, unityAsset != null);
 
             var sprite = asset.TryCast<Sprite>();
             var texture2d = asset.TryCast<Texture2D>();
@@ -118,7 +168,7 @@ internal static class AssetAddressTracker
             // resolution survives sprite cloning/instantiation.
             if (sprite != null && sprite.texture != null)
             {
-                AddressByPointer[sprite.texture.Pointer] = addressName;
+                AddressByPointer[sprite.texture.Pointer] = (addressName, sprite.texture, true);
             }
 
             if (KupoUIPRPlugin.EnableCustomTextures && texture2d != null)
@@ -133,7 +183,10 @@ internal static class AssetAddressTracker
 
             if (go != null)
             {
-                bool isBackgroundPrefab = addressName.IndexOf("Background", StringComparison.OrdinalIgnoreCase) >= 0;
+                bool isBattleAssetPrefab =
+                    addressName.IndexOf("Background", StringComparison.OrdinalIgnoreCase) >= 0
+                    || addressName.IndexOf("Battle/Effect", StringComparison.OrdinalIgnoreCase) >= 0
+                    || addressName.IndexOf("Battle\\Effect", StringComparison.OrdinalIgnoreCase) >= 0;
                 var components = go.GetComponentsInChildren<Component>(true);
                 if (components != null)
                 {
@@ -149,7 +202,7 @@ internal static class AssetAddressTracker
                         if (sr != null)
                         {
                             var spriteSubAddress = RegisterSprite(sr.sprite, addressName);
-                            if (KupoUIPRPlugin.EnableCustomTextures && isBackgroundPrefab && sr.sprite != null && !sr.sprite.name.EndsWith("_Custom", StringComparison.OrdinalIgnoreCase))
+                            if (KupoUIPRPlugin.EnableCustomTextures && isBattleAssetPrefab && sr.sprite != null && !sr.sprite.name.EndsWith("_Custom", StringComparison.OrdinalIgnoreCase))
                             {
                                 if (TextureResolver.TryCreateReplacementSprite(sr.sprite, out var replacement, spriteSubAddress ?? addressName, preserveWrapMode: true))
                                 {
@@ -160,7 +213,7 @@ internal static class AssetAddressTracker
 
                         if (r != null)
                         {
-                            ProcessRendererMaterials(r, addressName, isBackgroundPrefab);
+                            ProcessRendererMaterials(r, addressName, isBattleAssetPrefab);
                         }
                         else if (img != null)
                         {
@@ -172,7 +225,7 @@ internal static class AssetAddressTracker
                         }
                         else
                         {
-                            ScanComponentProperties(comp, addressName, isBackgroundPrefab);
+                            ScanComponentProperties(comp, addressName, isBattleAssetPrefab);
                         }
                     }
                 }
@@ -271,7 +324,7 @@ internal static class AssetAddressTracker
         }
 
         var subAddress = GetSubAddress(addressName, name);
-        AddressByPointer[sprite.Pointer] = subAddress;
+        AddressByPointer[sprite.Pointer] = (subAddress, sprite, true);
 
         // [OPT-PERF] Invalidate miss-caches: the sprite now has a known address so a
         // subsequent override attempt should re-run the full lookup rather than short-circuit.
@@ -301,7 +354,7 @@ internal static class AssetAddressTracker
         }
 
         var subAddress = GetSubAddress(addressName, name);
-        AddressByPointer[texture.Pointer] = subAddress;
+        AddressByPointer[texture.Pointer] = (subAddress, texture, true);
 
         // [OPT-PERF] Invalidate texture miss-cache so the new address is used on next lookup.
         TextureResolver.RemoveTextureFromSkippedCache(texture.GetInstanceID());
