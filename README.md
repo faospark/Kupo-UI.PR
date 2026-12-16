@@ -21,6 +21,7 @@ This framework is not intended to replace Magicite, Memoria, or FFPRFix. While t
 
 | Doc | Description |
 |-----|-------------|
+| [Changelog](CHANGELOG.md) | Release history and recent updates |
 | [Configuration Reference](docs/configuration-reference.md) | Full config key table for `faospark.kupoui.pr.cfg` |
 | [1. 🎨 Texture & Theme Engine](docs/01-texture-theme-engine.md) | Folder layout, lookup priority, path-based overrides, sidecar metadata, battle backgrounds, hot-reload |
 | [2. 📐 GameObject & Layout Engine](docs/02-gameobject-layout-engine.md) | `ObjectConfig.json` full reference — move, scale, recolor, hide, insert images |
@@ -37,7 +38,7 @@ KupoUI.PR is structured as a suite of **6 Core Engines**:
 
 ### 1. 🎨 Texture & Theme Engine
 - **5-Layer Priority Pipeline**: Swap UI themes, frames, bg colors, cursors, & button prompts cleanly.
-- **Prefabs & Addressables**: Replace battle backgrounds & prefab assets without bundle editing.
+- **Prefabs, Materials & Battle Backgrounds**: Replace static, multi-layer, animated, shader-material (including secondary texture slots like `_AnimTex` and gradient maps), and sprite-switcher battle backgrounds without bundle editing, with automatic UV wrap-mode preservation for scrolling BGs.
 - **Sidecar Metadata**: Fine-tune 9-slice borders, UV wrap modes (auto-tiling), scale, & PPU per image.
 - **Hot-Reload**: Live texture updates on disk save without restarting the game.
 
@@ -75,7 +76,11 @@ KupoUI.PR is structured as a suite of **6 Core Engines**:
 3. Build with `BepInExDir` pointing to that game's BepInEx folder.
 
 ```powershell
+# Release build
 dotnet build .\KupoUI.PR.csproj -c Release
+
+# Debug build
+dotnet build .\KupoUI.PR.csproj -c Debug
 ```
 
 | IMPORTANT ! : This is just the repo for the DLL of KupoUI.PR . if you want to Experience Darker UI . You need to download the appropriate version from Nexus mods

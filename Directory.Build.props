@@ -1,5 +1,5 @@
 <Project>
   <PropertyGroup>
-    <BepInExDir>D:\Appz\BepInEx-refs</BepInExDir>
+    <BepInExDir Condition="'$(BepInExDir)' == ''">D:\SteamLibrary\steamapps\common\FINAL FANTASY VI PR\BepInEx</BepInExDir>
   </PropertyGroup>
 </Project>

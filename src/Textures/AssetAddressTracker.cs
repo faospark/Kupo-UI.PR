@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using HarmonyLib;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using Last.Management;
 using UnityEngine;
 using UnityEngine.UI;
@@ -132,6 +133,7 @@ internal static class AssetAddressTracker
 
             if (go != null)
             {
+                bool isBackgroundPrefab = addressName.IndexOf("Background", StringComparison.OrdinalIgnoreCase) >= 0;
                 var components = go.GetComponentsInChildren<Component>(true);
                 if (components != null)
                 {
@@ -146,17 +148,19 @@ internal static class AssetAddressTracker
 
                         if (sr != null)
                         {
-                            RegisterSprite(sr.sprite, addressName);
-                            if (KupoUIPRPlugin.EnableCustomTextures && sr.sprite != null && !sr.sprite.name.EndsWith("_Custom", StringComparison.OrdinalIgnoreCase))
+                            var spriteSubAddress = RegisterSprite(sr.sprite, addressName);
+                            if (KupoUIPRPlugin.EnableCustomTextures && isBackgroundPrefab && sr.sprite != null && !sr.sprite.name.EndsWith("_Custom", StringComparison.OrdinalIgnoreCase))
                             {
-                                if (addressName.IndexOf("Background", StringComparison.OrdinalIgnoreCase) >= 0)
+                                if (TextureResolver.TryCreateReplacementSprite(sr.sprite, out var replacement, spriteSubAddress ?? addressName, preserveWrapMode: true))
                                 {
-                                    if (TextureResolver.TryCreateReplacementSprite(sr.sprite, out var replacement, addressName))
-                                    {
-                                        sr.sprite = replacement;
-                                    }
+                                    sr.sprite = replacement;
                                 }
                             }
+                        }
+
+                        if (r != null)
+                        {
+                            ProcessRendererMaterials(r, addressName, isBackgroundPrefab);
                         }
                         else if (img != null)
                         {
@@ -166,23 +170,9 @@ internal static class AssetAddressTracker
                         {
                             RegisterTexture(rawImg.texture, addressName);
                         }
-                        else if (r != null)
-                        {
-                            var sharedMats = r.sharedMaterials;
-                            if (sharedMats != null)
-                            {
-                                foreach (var mat in sharedMats)
-                                {
-                                    if (mat != null && mat.mainTexture != null)
-                                    {
-                                        RegisterTexture(mat.mainTexture, addressName);
-                                    }
-                                }
-                            }
-                        }
                         else
                         {
-                            ScanComponentProperties(comp, addressName);
+                            ScanComponentProperties(comp, addressName, isBackgroundPrefab);
                         }
                     }
                 }
@@ -197,17 +187,87 @@ internal static class AssetAddressTracker
         }
     }
 
-    private static void RegisterSprite(Sprite sprite, string addressName)
+    private static void ProcessRendererMaterials(Renderer renderer, string addressName, bool replaceBackgroundTextures)
+    {
+        var sharedMats = renderer.sharedMaterials;
+        if (sharedMats == null)
+        {
+            return;
+        }
+
+        foreach (var mat in sharedMats)
+        {
+            if (mat == null)
+            {
+                continue;
+            }
+
+            bool processedAnySlot = false;
+            try
+            {
+                var propIds = mat.GetTexturePropertyNameIDs();
+                if (propIds != null && propIds.Length > 0)
+                {
+                    for (int i = 0; i < propIds.Length; i++)
+                    {
+                        int propId = propIds[i];
+                        var tex = mat.GetTexture(propId);
+                        if (tex == null)
+                        {
+                            continue;
+                        }
+
+                        processedAnySlot = true;
+                        var subAddress = RegisterTexture(tex, addressName);
+
+                        if (KupoUIPRPlugin.EnableCustomTextures && replaceBackgroundTextures)
+                        {
+                            var tex2d = tex.TryCast<Texture2D>();
+                            if (tex2d != null && !tex2d.name.EndsWith("_Custom", StringComparison.OrdinalIgnoreCase))
+                            {
+                                if (TextureResolver.TryCreateReplacementTexture(tex2d, out var replacement, subAddress ?? addressName, preserveWrapMode: true))
+                                {
+                                    mat.SetTexture(propId, replacement);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // Fall back to mainTexture below if shader property enumeration fails
+            }
+
+            if (!processedAnySlot && mat.mainTexture != null)
+            {
+                var subAddress = RegisterTexture(mat.mainTexture, addressName);
+                if (KupoUIPRPlugin.EnableCustomTextures && replaceBackgroundTextures)
+                {
+                    var tex2d = mat.mainTexture.TryCast<Texture2D>();
+                    if (tex2d != null && !tex2d.name.EndsWith("_Custom", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (TextureResolver.TryCreateReplacementTexture(tex2d, out var replacement, subAddress ?? addressName, preserveWrapMode: true))
+                        {
+                            mat.mainTexture = replacement;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static string RegisterSprite(Sprite sprite, string addressName)
     {
         if (sprite == null)
         {
-            return;
+            return null;
         }
 
         var name = TextureResolver.NormalizeName(sprite.name);
         if (string.IsNullOrEmpty(name))
         {
-            return;
+            return null;
         }
 
         var subAddress = GetSubAddress(addressName, name);
@@ -223,19 +283,21 @@ internal static class AssetAddressTracker
         {
             RegisterTexture(sprite.texture, addressName);
         }
+
+        return subAddress;
     }
 
-    private static void RegisterTexture(Texture texture, string addressName)
+    private static string RegisterTexture(Texture texture, string addressName)
     {
         if (texture == null)
         {
-            return;
+            return null;
         }
 
         var name = TextureResolver.NormalizeName(texture.name);
         if (string.IsNullOrEmpty(name))
         {
-            return;
+            return null;
         }
 
         var subAddress = GetSubAddress(addressName, name);
@@ -243,6 +305,7 @@ internal static class AssetAddressTracker
 
         // [OPT-PERF] Invalidate texture miss-cache so the new address is used on next lookup.
         TextureResolver.RemoveTextureFromSkippedCache(texture.GetInstanceID());
+        return subAddress;
     }
 
     private static string GetSubAddress(string addressName, string name)
@@ -293,7 +356,7 @@ internal static class AssetAddressTracker
         return $"{parentPath}/{prefabFileName}/{name}";
     }
 
-    private static void ScanComponentProperties(Component comp, string addressName)
+    private static void ScanComponentProperties(Component comp, string addressName, bool replaceBackgroundAssets)
     {
         try
         {
@@ -314,30 +377,107 @@ internal static class AssetAddressTracker
                     if (p.GetIndexParameters().Length > 0) continue;
 
                     var val = p.GetValue(comp, null);
-                    if (val != null)
+                    if (val == null) continue;
+
+                    if (val is Sprite sprite)
                     {
-                        if (val is Sprite sprite)
+                        var subAddr = RegisterSprite(sprite, addressName);
+                        if (replaceBackgroundAssets && KupoUIPRPlugin.EnableCustomTextures && p.CanWrite
+                            && !sprite.name.EndsWith("_Custom", StringComparison.OrdinalIgnoreCase)
+                            && TextureResolver.TryCreateReplacementSprite(sprite, out var rep, subAddr ?? addressName, preserveWrapMode: true))
                         {
-                            RegisterSprite(sprite, addressName);
+                            p.SetValue(comp, rep, null);
                         }
-                        else if (val is Texture texture)
+                    }
+                    else if (val is Texture texture)
+                    {
+                        var subAddr = RegisterTexture(texture, addressName);
+                        if (replaceBackgroundAssets && KupoUIPRPlugin.EnableCustomTextures && p.CanWrite)
                         {
-                            RegisterTexture(texture, addressName);
-                        }
-                        else if (val is Il2CppSystem.Object il2CppObj)
-                        {
-                            var s = il2CppObj.TryCast<Sprite>();
-                            if (s != null)
+                            var tex2d = texture.TryCast<Texture2D>();
+                            if (tex2d != null && !tex2d.name.EndsWith("_Custom", StringComparison.OrdinalIgnoreCase)
+                                && TextureResolver.TryCreateReplacementTexture(tex2d, out var rep, subAddr ?? addressName, preserveWrapMode: true))
                             {
-                                RegisterSprite(s, addressName);
+                                p.SetValue(comp, rep, null);
                             }
-                            else
+                        }
+                    }
+                    else if (val is Il2CppReferenceArray<Sprite> spriteArray)
+                    {
+                        for (int i = 0; i < spriteArray.Length; i++)
+                        {
+                            var item = spriteArray[i];
+                            if (item == null) continue;
+                            var subAddr = RegisterSprite(item, addressName);
+                            if (replaceBackgroundAssets && KupoUIPRPlugin.EnableCustomTextures
+                                && !item.name.EndsWith("_Custom", StringComparison.OrdinalIgnoreCase)
+                                && TextureResolver.TryCreateReplacementSprite(item, out var rep, subAddr ?? addressName, preserveWrapMode: true))
                             {
-                                var t = il2CppObj.TryCast<Texture>();
-                                if (t != null)
+                                spriteArray[i] = rep;
+                            }
+                        }
+                    }
+                    else if (val is Il2CppSystem.Collections.Generic.List<Sprite> spriteList)
+                    {
+                        for (int i = 0; i < spriteList.Count; i++)
+                        {
+                            var item = spriteList[i];
+                            if (item == null) continue;
+                            var subAddr = RegisterSprite(item, addressName);
+                            if (replaceBackgroundAssets && KupoUIPRPlugin.EnableCustomTextures
+                                && !item.name.EndsWith("_Custom", StringComparison.OrdinalIgnoreCase)
+                                && TextureResolver.TryCreateReplacementSprite(item, out var rep, subAddr ?? addressName, preserveWrapMode: true))
+                            {
+                                spriteList[i] = rep;
+                            }
+                        }
+                    }
+                    else if (val is Il2CppReferenceArray<Texture> textureArray)
+                    {
+                        for (int i = 0; i < textureArray.Length; i++)
+                        {
+                            var item = textureArray[i];
+                            if (item == null) continue;
+                            var subAddr = RegisterTexture(item, addressName);
+                            if (replaceBackgroundAssets && KupoUIPRPlugin.EnableCustomTextures)
+                            {
+                                var tex2d = item.TryCast<Texture2D>();
+                                if (tex2d != null && !tex2d.name.EndsWith("_Custom", StringComparison.OrdinalIgnoreCase)
+                                    && TextureResolver.TryCreateReplacementTexture(tex2d, out var rep, subAddr ?? addressName, preserveWrapMode: true))
                                 {
-                                    RegisterTexture(t, addressName);
+                                    textureArray[i] = rep;
                                 }
+                            }
+                        }
+                    }
+                    else if (val is Il2CppReferenceArray<Texture2D> texture2dArray)
+                    {
+                        for (int i = 0; i < texture2dArray.Length; i++)
+                        {
+                            var item = texture2dArray[i];
+                            if (item == null) continue;
+                            var subAddr = RegisterTexture(item, addressName);
+                            if (replaceBackgroundAssets && KupoUIPRPlugin.EnableCustomTextures
+                                && !item.name.EndsWith("_Custom", StringComparison.OrdinalIgnoreCase)
+                                && TextureResolver.TryCreateReplacementTexture(item, out var rep, subAddr ?? addressName, preserveWrapMode: true))
+                            {
+                                texture2dArray[i] = rep;
+                            }
+                        }
+                    }
+                    else if (val is Il2CppSystem.Object il2CppObj)
+                    {
+                        var s = il2CppObj.TryCast<Sprite>();
+                        if (s != null)
+                        {
+                            RegisterSprite(s, addressName);
+                        }
+                        else
+                        {
+                            var t = il2CppObj.TryCast<Texture>();
+                            if (t != null)
+                            {
+                                RegisterTexture(t, addressName);
                             }
                         }
                     }

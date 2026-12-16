@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using HarmonyLib;
 using KupoUI.PR.Textures;
+using Last.Battle;
 using Last.UI.Touch;
 using UnityEngine;
 using UnityEngine.UI;
@@ -64,6 +65,40 @@ internal static class CustomTexturePatch
         {
             KupoUIPRPlugin.PluginLog.LogInfo(
                 $"[WrapModeDiag] SpriteTexturePostfix: sprite='{__instance?.name}', tex='{__result?.name}', replaced={replaced}, isTiling={TextureResolver.IsAnyAxisTiling(__result)}");
+        }
+    }
+
+    [HarmonyPatch(typeof(BattleBackgroundController), nameof(BattleBackgroundController.SetMaterialTexture))]
+    [HarmonyPrefix]
+    private static void BattleBackgroundSetMaterialTexturePrefix(ref Texture texture)
+    {
+        TryReplaceBattleBackgroundTexture(ref texture);
+    }
+
+    [HarmonyPatch(typeof(BattleBackgroundController), nameof(BattleBackgroundController.SetMultiSprite))]
+    [HarmonyPrefix]
+    private static void BattleBackgroundSetMultiSpritePrefix(ref Texture texture)
+    {
+        TryReplaceBattleBackgroundTexture(ref texture);
+    }
+
+    private static void TryReplaceBattleBackgroundTexture(ref Texture texture)
+    {
+        if (!KupoUIPRPlugin.EnableCustomTextures || texture == null)
+        {
+            return;
+        }
+
+        var tex2d = texture.TryCast<Texture2D>();
+        if (tex2d == null || tex2d.name.EndsWith("_Custom", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        AssetAddressTracker.TryGetAddress(null, tex2d, out var assetAddress);
+        if (TextureResolver.TryCreateReplacementTexture(tex2d, out var replacement, assetAddress, preserveWrapMode: true))
+        {
+            texture = replacement;
         }
     }
 

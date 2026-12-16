@@ -1,34 +1,70 @@
 using System;
 using HarmonyLib;
+using Last.Message;
 using UnityEngine;
 
 namespace KupoUI.PR.Patches;
 
 /// <summary>
-/// Intercepts GameObject.SetActive. If the active object matches one of the known
-/// speaker-tag hierarchy paths, and HideSpeakerTag config is enabled, it moves the
-/// object off-screen to hide it.
+/// Hides speaker name tag bubbles when HideSpeakerTag config is enabled.
 ///
-/// Covered paths:
-///   - Normal message window:  …/message_window(Clone)/speker_root
-///   - Battle message window:  …/battle_message_window(Clone)/message_root/left/speaker
-///   - Battle message window:  …/battle_message_window(Clone)/message_root/right/speaker
+/// Covered targets:
+///   - Normal message window: hooks MessageWindowController.SetEnableSpeker and
+///     MessageWindowController.SetSpekerAnchor directly so reparenting into
+///     spekerLeftParent/spekerRightParent (which resets localPosition to zero)
+///     and non-upper window anchors (lower/middle/opera) are all handled reliably.
+///   - Battle message window: GameObject.SetActive postfix on
+///     …/battle_message_window(Clone)/message_root/left/speaker and right/speaker.
 /// </summary>
-[HarmonyPatch(typeof(GameObject), nameof(GameObject.SetActive))]
+[HarmonyPatch]
 internal static class HideSpeakerTagPatch
 {
-    // Normal dialogue window — speaker name tag
-    private const string TargetObjectName = "speker_root";
-    private const string TargetPath = "RootObject/Canvas/UIParent/message_parent(Clone)/parent_root/upper_parent/message_window(Clone)/speker_root";
-
     // Battle dialogue window — left/right individual speaker tags
     private const string BattleSpeakerObjectName = "speaker";
     private const string BattleLeftSpeakerPath  = "RootObject/Canvas/UIParent/message_parent(Clone)/parent_root/upper_parent/battle_message_window(Clone)/message_root/left/speaker";
     private const string BattleRightSpeakerPath = "RootObject/Canvas/UIParent/message_parent(Clone)/parent_root/upper_parent/battle_message_window(Clone)/message_root/right/speaker";
 
     private static readonly Vector3 HiddenPosition = new(-730f, -5580f, 0f);
-    private static readonly Vector3 HiddenScale = new(0.9f, 0.9f, 1f);
+    private static readonly Vector3 HiddenScale = Vector3.zero;
 
+    [HarmonyPatch(typeof(MessageWindowController), nameof(MessageWindowController.SetEnableSpeker))]
+    [HarmonyPostfix]
+    private static void SetEnableSpekerPostfix(MessageWindowController __instance)
+    {
+        HideNormalSpeakerBase(__instance);
+    }
+
+    [HarmonyPatch(typeof(MessageWindowController), nameof(MessageWindowController.SetSpekerAnchor))]
+    [HarmonyPostfix]
+    private static void SetSpekerAnchorPostfix(MessageWindowController __instance)
+    {
+        HideNormalSpeakerBase(__instance);
+    }
+
+    private static void HideNormalSpeakerBase(MessageWindowController controller)
+    {
+        if (!KupoUIPRPlugin.HideSpeakerTagConfig.Value || controller == null)
+        {
+            return;
+        }
+
+        var view = controller.view;
+        if (view == null)
+        {
+            return;
+        }
+
+        var spekerBase = view.spekerBase;
+        if (spekerBase == null)
+        {
+            return;
+        }
+
+        spekerBase.transform.localPosition = HiddenPosition;
+        spekerBase.transform.localScale = HiddenScale;
+    }
+
+    [HarmonyPatch(typeof(GameObject), nameof(GameObject.SetActive))]
     [HarmonyPostfix]
     private static void SetActivePostfix(GameObject __instance, bool value)
     {
@@ -39,14 +75,6 @@ internal static class HideSpeakerTagPatch
 
         if (__instance == null)
         {
-            return;
-        }
-
-        // Normal message window speaker tag
-        if (value && __instance.name == TargetObjectName && MatchesHierarchyPath(__instance, TargetPath))
-        {
-            __instance.transform.localPosition = HiddenPosition;
-            __instance.transform.localScale = HiddenScale;
             return;
         }
 

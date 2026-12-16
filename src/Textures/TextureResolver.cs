@@ -274,7 +274,7 @@ internal static class TextureResolver
         }
     }
 
-    internal static bool TryCreateReplacementSprite(Sprite original, out Sprite replacement, string assetAddressHint = null, bool isUi = false)
+    internal static bool TryCreateReplacementSprite(Sprite original, out Sprite replacement, string assetAddressHint = null, bool isUi = false, bool preserveWrapMode = false)
     {
         MaybeRefreshIndex();
 
@@ -320,6 +320,11 @@ internal static class TextureResolver
         {
             SkippedSpriteIds.Add(originalId);
             return false;
+        }
+
+        if (preserveWrapMode && !HasExplicitWrapMode(metadata) && original.texture != null)
+        {
+            PreserveOriginalWrapMode(customTexture, original.texture);
         }
 
         var rect = ResolveReplacementRect(original, customTexture, metadata, isStandalone);
@@ -478,6 +483,78 @@ internal static class TextureResolver
         }
 
         return rect;
+    }
+
+    internal static bool TryCreateReplacementTexture(
+        Texture2D original,
+        out Texture2D replacement,
+        string assetAddressHint = null,
+        bool preserveWrapMode = false)
+    {
+        MaybeRefreshIndex();
+
+        replacement = null;
+        if (!_initialized || original == null)
+        {
+            return false;
+        }
+
+        if (original.name != null && original.name.EndsWith("_Custom", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var textureId = original.GetInstanceID();
+        if (SkippedTextureIds.Contains(textureId))
+        {
+            return false;
+        }
+
+        var textureName = NormalizeName(original.name);
+        if (string.IsNullOrEmpty(textureName))
+        {
+            return false;
+        }
+
+        TextureLogger.LogObservedTextureName(textureName, "TryCreateReplacementTexture");
+
+        var customTexture = LoadTexture(textureName, assetAddressHint, out var metadata);
+        if (customTexture == null)
+        {
+            SkippedTextureIds.Add(textureId);
+            return false;
+        }
+
+        if (preserveWrapMode && !HasExplicitWrapMode(metadata))
+        {
+            PreserveOriginalWrapMode(customTexture, original);
+        }
+
+        replacement = customTexture;
+        return true;
+    }
+
+    internal static bool HasExplicitWrapMode(TextureOverrideMetadata metadata)
+    {
+        if (metadata == null)
+        {
+            return false;
+        }
+
+        return !string.IsNullOrEmpty(metadata.WrapMode)
+            || !string.IsNullOrEmpty(metadata.WrapModeU)
+            || !string.IsNullOrEmpty(metadata.WrapModeV);
+    }
+
+    private static void PreserveOriginalWrapMode(Texture2D target, Texture original)
+    {
+        if (target == null || original == null)
+        {
+            return;
+        }
+
+        target.wrapModeU = original.wrapModeU;
+        target.wrapModeV = original.wrapModeV;
     }
 
     internal static Texture2D LoadTexture(string textureName, string assetAddressHint, out TextureOverrideMetadata metadata)
